@@ -2,6 +2,7 @@ package component
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -56,6 +57,9 @@ func NewClient(implementation *mcp.Implementation, callbacks Callbacks) *mcp.Cli
 	}
 
 	client := mcp.NewClient(implementation, options)
+	if callbacks.Frontend == nil {
+		client.AddSendingMiddleware(forwardFormCapability)
+	}
 	client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if callbacks.Frontend == nil {
@@ -81,5 +85,37 @@ func unsupportedDirectCallback(componentName, method string) error {
 	return &jsonrpc.Error{
 		Code:    jsonrpc.CodeMethodNotFound,
 		Message: fmt.Sprintf("component %q cannot use direct %s during a stateless modern call; return an MCP multi-round-trip input request instead", componentName, method),
+	}
+}
+
+// A stateless component can return an input_required form on the modern
+// protocol. Add that capability to the SDK's per-request advertisement, while
+// leaving its legacy handshake and its other negotiated capabilities intact.
+func forwardFormCapability(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		form, _ := ctx.Value(formElicitationKey{}).(bool)
+		if !form || method != "tools/call" {
+			return next(ctx, method, req)
+		}
+		meta := req.GetParams().GetMeta()
+		caps, modern := meta[mcp.MetaKeyClientCapabilities]
+		if !modern || caps == nil {
+			return next(ctx, method, req)
+		}
+		// The SDK supplies a private wire type here. Preserve its optional fields.
+		wire, err := json.Marshal(caps)
+		if err != nil {
+			return nil, err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(wire, &fields); err != nil {
+			return nil, err
+		}
+		if fields == nil {
+			return nil, fmt.Errorf("downstream client capabilities must be an object")
+		}
+		fields["elicitation"] = json.RawMessage(`{"form":{}}`)
+		meta[mcp.MetaKeyClientCapabilities] = fields
+		return next(ctx, method, req)
 	}
 }
