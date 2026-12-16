@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,8 +14,9 @@ import (
 	"github.com/obot-platform/mmmcp/toolsearch"
 )
 
-func TestToolSearchAndGenericInvocation(t *testing.T) {
-	fixture := testserver.New(t, testserver.Options{
+func billingFixture(t *testing.T) *testserver.Server {
+	t.Helper()
+	return testserver.New(t, testserver.Options{
 		Tools: []testserver.Tool{{
 			Definition: &mcp.Tool{
 				Name:        "lookup",
@@ -35,7 +37,76 @@ func TestToolSearchAndGenericInvocation(t *testing.T) {
 			},
 		}},
 	})
+}
 
+func TestToolSearchDiscovery(t *testing.T) {
+	fixture := billingFixture(t)
+	cfg := &config.Config{
+		ToolSearch:             true,
+		RequestScopedDiscovery: true,
+		Servers: []config.Server{
+			{Name: "Accounts", URL: fixture.URL},
+			{Name: "Orders", URL: fixture.URL},
+			{Name: "Hidden", URL: fixture.URL, DisableTools: true},
+			{Name: "Restricted", URL: fixture.URL, Tools: []config.ToolOverride{{Name: "lookup", Enabled: false}}},
+		},
+	}
+	composite, err := mmmcp.New(t.Context(), cfg, mmmcp.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer composite.Close()
+	frontend := httptest.NewServer(composite.HTTPHandler())
+	defer frontend.Close()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "discovery-test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint:             frontend.URL,
+		DisableStandaloneSSE: true,
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	checkServices := func(text string) {
+		t.Helper()
+		for i, server := range cfg.Servers {
+			if visible := i < 2; strings.Contains(text, server.Name) != visible {
+				t.Errorf("wrong visibility for %q in %q", server.Name, text)
+			}
+		}
+	}
+	instructions := session.InitializeResult().Instructions
+	checkServices(instructions)
+	for _, name := range []string{toolsearch.SearchToolName, toolsearch.CallToolName} {
+		if !strings.Contains(instructions, name) {
+			t.Errorf("missing %s in %q", name, instructions)
+		}
+	}
+	const version = "2026-07-28"
+	meta := map[string]any{
+		mcp.MetaKeyProtocolVersion:    version,
+		mcp.MetaKeyClientCapabilities: map[string]any{},
+	}
+	discovery := rawOperationCall(t, frontend, "server/discover", map[string]any{}, meta, version, "")
+	if rawString(t, discovery["cacheScope"]) != "private" || rawString(t, discovery["instructions"]) != instructions {
+		t.Errorf("discover = %s", mustMarshal(t, discovery))
+	}
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == toolsearch.SearchToolName {
+			checkServices(tool.Description)
+			return
+		}
+	}
+	t.Fatalf("missing %s", toolsearch.SearchToolName)
+}
+
+func TestToolSearchAndGenericInvocation(t *testing.T) {
+	fixture := billingFixture(t)
 	for _, enabled := range []bool{false, true} {
 		name := "direct"
 		if enabled {
@@ -71,6 +142,10 @@ func TestToolSearchAndGenericInvocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer session.Close()
+
+			if !enabled && session.InitializeResult().Instructions != "" {
+				t.Errorf("unexpected instructions in direct mode: %q", session.InitializeResult().Instructions)
+			}
 
 			listed, err := session.ListTools(t.Context(), nil)
 			if err != nil {

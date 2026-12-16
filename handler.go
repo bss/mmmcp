@@ -71,6 +71,18 @@ func (c *Composite) featureMiddleware(server *mcp.Server) mcp.Middleware {
 			}
 
 			switch method {
+			case "initialize", "server/discover":
+				result, err := next(ctx, method, request)
+				if instructions := compiled.SearchInstructions(); err == nil && instructions != "" {
+					switch r := result.(type) {
+					case *mcp.InitializeResult:
+						r.Instructions = instructions
+					case *mcp.DiscoverResult:
+						r.Instructions = instructions
+						r.CacheScope = "private"
+					}
+				}
+				return result, err
 			case "tools/list":
 				req, ok := request.(*mcp.ListToolsRequest)
 				if !ok {

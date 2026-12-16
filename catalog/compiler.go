@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,10 +66,17 @@ func compile(ctx context.Context, cfg *config.Config, discoverer component.Disco
 			Version: discovered[0].features.ServerInfo.Version,
 		}
 	}
+	var services []string
 	templateOwners := make(map[string]string)
 	for i, server := range cfg.Servers {
+		before := len(result.tools)
 		if err := compileComponent(result, templateOwners, server, prefixes[i], discovered[i].features); err != nil {
 			return nil, err
+		}
+		// Request-scoped handshakes never list tools. Use the caller's grants
+		// there, and actual exposed tools whenever discovery has run.
+		if cfg.ToolSearch && (len(result.tools) > before || server.DiscoveryMethod == "initialize" && allowsTools(server)) {
+			services = append(services, strconv.Quote(server.Name))
 		}
 	}
 	if cfg.DeferAuthorization {
@@ -89,12 +99,26 @@ func compile(ctx context.Context, cfg *config.Config, discoverer component.Disco
 		pendingCatalog.visibleTools = pendingCatalog.tools
 		return newCatalog(pendingCatalog)
 	}
+	if len(services) > 0 {
+		result.searchServices = "Services include " + strings.Join(services, ", ") + ". "
+		for _, tool := range result.visibleTools {
+			if tool.Name == toolsearch.SearchToolName {
+				tool.Description = result.searchServices + tool.Description
+			}
+		}
+	}
 	compiled, err := newCatalog(result)
 	if err != nil || !cfg.ToolSearch {
 		return compiled, err
 	}
 	compiled.searchIndex = toolsearch.New(compiled.searchDocuments())
 	return compiled, nil
+}
+
+func allowsTools(server config.Server) bool {
+	return !server.DisableTools && (len(server.Tools) == 0 || slices.ContainsFunc(server.Tools, func(t config.ToolOverride) bool {
+		return t.Enabled
+	}))
 }
 
 func newCompileCatalog(toolSearch bool) *Catalog {

@@ -22,6 +22,7 @@ type Catalog struct {
 	tools             []*mcp.Tool
 	visibleTools      []*mcp.Tool
 	toolSearch        bool
+	searchServices    string
 	prompts           []*mcp.Prompt
 	resources         []*mcp.Resource
 	resourceTemplates []*mcp.ResourceTemplate

@@ -8,6 +8,14 @@ import (
 	"github.com/obot-platform/mmmcp/toolsearch"
 )
 
+// SearchInstructions describes the search workflow only for a searchable catalog.
+func (c *Catalog) SearchInstructions() string {
+	if c.searchServices == "" {
+		return ""
+	}
+	return c.searchServices + "Use " + toolsearch.SearchToolName + " to find tools by service or task, then use " + toolsearch.CallToolName + " with the returned name, revision, and arguments matching the tool schema."
+}
+
 func (c *Catalog) searchDocuments() []toolsearch.Document {
 	documents := make([]toolsearch.Document, 0, len(c.tools))
 	for _, tool := range c.tools {
