@@ -89,6 +89,7 @@ type Callbacks struct {
 type requestHeadersContextKey struct{}
 type clientInfoContextKey struct{}
 type toolCallContextKey struct{}
+type formElicitationKey struct{}
 
 type toolCallContext struct {
 	tool      *mcp.Tool
@@ -208,7 +209,7 @@ func cloneClientInfo(info mcp.Implementation) mcp.Implementation {
 
 func (c valueSuppressingContext) Value(key any) any {
 	switch key.(type) {
-	case requestHeadersContextKey, clientInfoContextKey, toolCallContextKey:
+	case requestHeadersContextKey, clientInfoContextKey, toolCallContextKey, formElicitationKey:
 		return c.Context.Value(key)
 	}
 	return nil
@@ -233,4 +234,14 @@ func DownstreamMeta(meta mcp.Meta) mcp.Meta {
 		}
 	}
 	return clean
+}
+
+// WithCallerElicitation records whether a stateless caller can answer a form.
+// The MCP shorthand elicitation: {} also advertises form support.
+func WithCallerElicitation(ctx context.Context, caps *mcp.ClientCapabilities) context.Context {
+	if caps == nil || caps.Elicitation == nil {
+		return ctx
+	}
+	form := caps.Elicitation.Form != nil || caps.Elicitation.URL == nil
+	return context.WithValue(ctx, formElicitationKey{}, form)
 }

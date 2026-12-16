@@ -229,6 +229,7 @@ func (c *Composite) callTool(ctx context.Context, request mcp.Request, compiled 
 	}
 	result, err := invoke(ctx, c, request, route.Component,
 		func(invoker component.Invoker) (*mcp.CallToolResult, error) {
+			ctx := component.WithCallerElicitation(ctx, req.ClientCapabilities())
 			return invoker.CallTool(ctx, route.Component, params)
 		},
 		func(runtime component.Runtime) (*mcp.CallToolResult, error) {
